@@ -10,7 +10,7 @@
   const HULL_TURN = 7;             // rad/s
   const TURRET_TURN = 12;          // rad/s
 
-  // tile ids: 0 grass, 1 wall, 2 brick, 3 damaged brick
+  // tile ids: 0 grass, 1 indestructible wall, 2/3 weak brick, 4/5 reinforced brick, 6/7 gate
   function rng(seed) {
     return function () {
       seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
@@ -31,7 +31,9 @@
     // random wall/brick strips in one quadrant, mirrored to all four (fair + symmetric)
     for (let i = 0; i < 30; i++) {
       const cx = 2 + Math.floor(r() * (hw - 2)), cy = 2 + Math.floor(r() * (hh - 2));
-      const v = r() < 0.4 ? 1 : 2, horiz = r() < 0.5, len = 1 + Math.floor(r() * 4);
+      const roll = r();
+      const v = roll < 0.4 ? 1 : roll < 0.75 ? 2 : roll < 0.95 ? 4 : 6;
+      const horiz = r() < 0.5, len = 1 + Math.floor(r() * 4);
       for (let k = 0; k < len; k++) {
         const x = cx + (horiz ? k : 0), y = cy + (horiz ? 0 : k);
         if (x < hw && y < hh) mirror(x, y, v);
@@ -40,6 +42,7 @@
     // keep corners + centre open
     for (let y = 1; y <= 4; y++) for (let x = 1; x <= 4; x++) mirror(x, y, 0);
     for (let y = hh - 2; y < hh + 2; y++) for (let x = hw - 2; x < hw + 2; x++) set(x, y, 0);
+    mirror(7, 7, 6);
 
     // fill any enclosed pockets so everything open is reachable
     const seen = new Uint8Array(MW * MH), q = [2 * MW + 2];
@@ -89,7 +92,7 @@
 
   // inp = { mx, my, aim }  (mx/my in -1..1, aim = absolute world angle of the turret target)
   // t   = { x, y, hull, turret }
-  function stepTank(m, t, inp) {
+  function stepTank(m, t, inp, speed = SPEED) {
     let mx = inp.mx || 0, my = inp.my || 0;
     const len = Math.hypot(mx, my);
     if (len > 0) {
@@ -100,8 +103,8 @@
       const maxT = HULL_TURN * DT;
       t.hull += clamp(d, -maxT, maxT);
       const f = Math.max(0, Math.cos(angDiff(t.hull, want))); // only move once the hull lines up
-      t.x += mx * SPEED * DT * f;
-      t.y += my * SPEED * DT * f;
+      t.x += mx * speed * DT * f;
+      t.y += my * speed * DT * f;
       pushOut(m, t, TANK_R);
     }
     if (typeof inp.aim === 'number') {

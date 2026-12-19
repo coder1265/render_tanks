@@ -17,17 +17,18 @@ Open it in two browser tabs to test.
 4. Open the `.onrender.com` URL. WebSockets work on the free tier; it sleeps after ~15 min idle, so the first load can take ~30 s.
 
 ## Controls
-WASD / arrows drive · mouse aims the turret · click fires · 1-7 switch weapon (cannon, minigun, shotgun, rockets, laser, railgun, mines). Ammo does not regenerate and each weapon has its own reserve capacity (minigun 200, mines 50); damaged barrels explode when destroyed and crates have health and restore 30 ammo to the weapon that destroyed them.
+WASD / arrows drive · mouse aims the turret · click fires · 1-9 switch weapon (cannon, minigun, shotgun, rockets, laser, railgun, mines, ricochet, flamethrower). Ricochet shots bounce off walls and bricks up to three times; the flamethrower sprays a short-range spread of flames. Movement speed depends on your weapon (cannon fastest, mines slowest). Ammo does not regenerate and each weapon has its own reserve capacity (minigun 200, mines 50); damaged barrels explode when destroyed, and destroyed crates randomly heal 30 HP, grant 30 ammo, or freeze opponents for 3 seconds.
 
 ## How it works
 - `server.js` – authoritative: 30 Hz tick, tile map, bullets, damage, respawns, scores.
 - `public/sim.js` – map generator + tank movement/collision, shared by server and browser so the client can predict its own tank and replay unacknowledged inputs after each snapshot.
 - `public/client.js` – canvas renderer. Your tank is predicted; other tanks are interpolated 100 ms in the past.
-- Map is generated from a seed on server start (40×28 tiles, 4-way symmetric, enclosed pockets filled). Bricks take 3 hits.
+- Map is generated from a seed on server start (40×28 tiles, 4-way symmetric, enclosed pockets filled). Walls are indestructible; weak bricks take 2 hits, reinforced bricks 4 hits, and gates 3 hits.
+- Fog of war hides players, crates, barrels, and gates beyond six tiles; the map and indestructible walls remain visible under a gray overlay.
 - Each player is a hue-shifted copy of the orange player sprites.
 
 ## Ideas for next steps
-Sounds (`sounds/*.mp3` in the original repo), the other turret types (laser, flamethrower, ricochet...), pickups (`game/bonuses/*`), teams, hand-made maps, touch controls.
+Sounds (`sounds/*.mp3` in the original repo), pickups (`game/bonuses/*`), teams, hand-made maps, touch controls.
 
 ## Note on assets
 The sprites belong to the original Awesome Tanks 2 author. Fine for a personal prototype; get permission before publishing it publicly.

@@ -1,9 +1,10 @@
 (() => {
   const S = TankSim;
   const { TILE, MW, MH, DT, angDiff } = S;
-  const WEAPONS = ['cannon', 'minigun', 'shotgun', 'rockets', 'laser', 'railgun', 'mines'];
-  const AMMO_CAPACITY = [80, 200, 80, 60, 150, 40, 50];
-  const TURRETS = ['cannon', 'minigun', 'shotgun', 'rockets', 'laser', 'railgun', 'cannon'];
+  const WEAPONS = ['cannon', 'minigun', 'shotgun', 'rockets', 'laser', 'railgun', 'mines', 'ricochet', 'flamethrower'];
+  const AMMO_CAPACITY = [80, 200, 50, 10, 20, 10, 50, 40, 100];
+  const TURRETS = ['cannon', 'minigun', 'shotgun', 'rockets', 'laser', 'railgun', 'cannon', 'ricochet', 'flamethrower'];
+  const VISION_RANGE = TILE * 6;
   const INTERP_MS = 100;              // remote players are shown this far in the past
   const HULL_PIVOT = [20.5, 21];      // hull sprite centre (41x42)
   const TURRET_PIVOT = [20, 19.5];    // turret sprite pivot (54x39, barrel points right)
@@ -67,12 +68,13 @@
   let latest = null;
   let me = null, prev = null, pending = [], seq = 0;
   let effects = [];
+  let rewardEffects = [];
   const tracks = new Map();
   const keys = {}; const mouse = { x: 0, y: 0, down: false };
   const cam = { x: 0, y: 0 };
   let acc = 0;
 
-  const parseP = (a) => ({ id: a[0], x: a[1], y: a[2], hull: a[3], turret: a[4], hp: a[5], alive: a[6], kills: a[7], deaths: a[8], seq: a[9], w: a[10], inv: a[11], ammo: a[12] || [] });
+  const parseP = (a) => ({ id: a[0], x: a[1], y: a[2], hull: a[3], turret: a[4], hp: a[5], alive: a[6], kills: a[7], deaths: a[8], seq: a[9], w: a[10], inv: a[11], ammo: a[12] || [], speed: a[13], frozen: a[14] });
 
   // ---------- networking ----------
   function connect() {
@@ -101,6 +103,7 @@
       if (ev.k === 'tile') map[ev.i] = ev.v;
       else if (ev.k === 'boom') effects.push({ x: ev.x, y: ev.y, t, s: 1 });
       else if (ev.k === 'hit') effects.push({ x: ev.x, y: ev.y, t, s: 0.35 });
+      else if (ev.k === 'crate') rewardEffects.push({ x: ev.x, y: ev.y, reward: ev.reward, t });
     }
 
     const mine = pm.get(myId);
@@ -110,7 +113,7 @@
         pending = pending.filter(i => i.seq > mine.seq);
         const old = { ...me };
         me.x = mine.x; me.y = mine.y; me.hull = mine.hull; me.turret = mine.turret;
-        if (mine.alive) for (const i of pending) S.stepTank(map, me, i);   // replay unacknowledged inputs
+        if (mine.alive && !mine.frozen) for (const i of pending) S.stepTank(map, me, i, i.moveSpeed);   // replay unacknowledged inputs
         if (!mine.alive || Math.hypot(me.x - old.x, me.y - old.y) > 100) prev = { ...me };
         else {
           prev.x += me.x - old.x; prev.y += me.y - old.y;
@@ -138,14 +141,15 @@
   function fixedStep() {
     if (!joined || !me || !latest) return;
     const mine = latest.pm.get(myId);
-    if (!mine || !mine.alive) return;
+    if (!mine || !mine.alive || mine.frozen) return;
     const mx = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
     const my = (keys.KeyS || keys.ArrowDown ? 1 : 0) - (keys.KeyW || keys.ArrowUp ? 1 : 0);
     const aim = Math.atan2(mouse.y + cam.y - me.y, mouse.x + cam.x - me.x);
     const input = { seq: ++seq, mx, my, aim, fire: mouse.down };
+    const moveSpeed = mine.speed;
     prev = { ...me };
-    S.stepTank(map, me, input);
-    pending.push(input);
+    S.stepTank(map, me, input, moveSpeed);
+    pending.push({ ...input, moveSpeed });
     if (pending.length > 120) pending.shift();
     if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'in', ...input }));
   }
@@ -184,6 +188,10 @@
     ctx.beginPath(); ctx.ellipse(x + 3, y + 5, 22, 20, 0, 0, Math.PI * 2); ctx.fill();
     drawSprite('game/player/body_' + (Math.floor(tr.d / 5) & 1) + '.png', x, y, hull + Math.PI, HULL_PIVOT[0], HULL_PIVOT[1], hue);
     drawSprite('game/player/' + TURRETS[info.w] + '.png', x, y, turret, TURRET_PIVOT[0], TURRET_PIVOT[1], hue);
+    if (info.frozen) {
+      ctx.strokeStyle = '#7cecff'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(x, y, 29, 0, Math.PI * 2); ctx.stroke();
+    }
     ctx.restore();
 
     ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(x - 20, y - 36, 40, 5);
@@ -194,29 +202,44 @@
     ctx.fillStyle = '#fff'; ctx.fillText(name, x, y - 41);
   }
 
-  function drawTiles() {
+  function drawTiles(visionCenter) {
     const x0 = Math.max(0, Math.floor(cam.x / TILE)), x1 = Math.min(MW - 1, Math.floor((cam.x + vw) / TILE));
     const y0 = Math.max(0, Math.floor(cam.y / TILE)), y1 = Math.min(MH - 1, Math.floor((cam.y + vh) / TILE));
     const grass = sprite('game/grass.png');
     for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
       const px = tx * TILE, py = ty * TILE, v = map[ty * MW + tx];
       ctx.drawImage(grass, px, py);
+      if ((v === 6 || v === 7) && !inVisionRange(px + TILE / 2, py + TILE / 2, visionCenter)) continue;
       if (v === 1) ctx.drawImage(sprite('game/wall_' + (((tx * 7 + ty * 13) % 9 < 6) ? 0 : (tx + ty) % 2 + 1) + '.png'), px, py);
-      else if (v === 2 || v === 3) {
-        ctx.drawImage(sprite('game/bricks_0.png'), px + 1, py + 1);
-        if (v === 3) {
+      else if (v >= 2 && v <= 5) {
+        const brickVariant = v >= 4 ? 1 : 0;
+        ctx.drawImage(sprite('game/bricks_' + brickVariant + '.png'), px + 1, py + 1);
+        if (v === 3 || v === 5) {
           ctx.fillStyle = 'rgba(0,0,0,.32)'; ctx.fillRect(px + 1, py + 1, 52, 52);
           ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = 2; ctx.beginPath();
           ctx.moveTo(px + 12, py + 4); ctx.lineTo(px + 24, py + 26); ctx.lineTo(px + 16, py + 48);
           ctx.moveTo(px + 24, py + 26); ctx.lineTo(px + 46, py + 34); ctx.stroke();
         }
+      } else if (v === 6 || v === 7) {
+        ctx.drawImage(sprite('game/gate.png'), px + 1, py + 1);
+        if (v === 7) {
+          ctx.fillStyle = 'rgba(0,0,0,.32)'; ctx.fillRect(px + 1, py + 1, 52, 52);
+          ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 2; ctx.beginPath();
+          ctx.moveTo(px + 12, py + 6); ctx.lineTo(px + 23, py + 26); ctx.lineTo(px + 17, py + 47);
+          ctx.moveTo(px + 23, py + 26); ctx.lineTo(px + 44, py + 38); ctx.stroke();
+        }
       }
     }
   }
 
-  function drawObjects() {
+  function inVisionRange(x, y, center) {
+    return !center || Math.hypot(x - center.x, y - center.y) <= VISION_RANGE;
+  }
+
+  function drawObjects(visionCenter) {
     if (!latest) return;
     for (const [, x, y, type, hp, maxHp] of latest.objects) {
+      if ((type === 'crate' || type === 'barrel') && !inVisionRange(x, y, visionCenter)) continue;
       drawSprite('game/' + type + '.png', x, y, 0);
       if (hp < maxHp) {
         ctx.fillStyle = 'rgba(0,0,0,.65)';
@@ -230,10 +253,12 @@
   function drawBullets() {
     if (!latest) return;
     const dt = Math.min((performance.now() - latest.t) / 1000, 0.1);
-    for (const [, x, y, vx, vy, type, ox, oy] of latest.bullets) {
+    for (const [id, x, y, vx, vy, type, ox, oy] of latest.bullets) {
       const bx = x + vx * dt, by = y + vy * dt;
       if (type === 'rocket') drawSprite('game/projectiles/rocket_' + (Math.floor(performance.now() / 60) % 3) + '.png', bx, by, Math.atan2(vy, vx));
       else if (type === 'railgun') drawBeam('game/projectiles/railgun_' + (Math.floor(performance.now() / 80) % 2) + '.png', ox, oy, Math.atan2(vy, vx), Math.hypot(x - ox, y - oy));
+      else if (type === 'ricochet') drawSprite('game/projectiles/cannon.png', bx, by, Math.atan2(vy, vx), undefined, undefined, 0, 1.8);
+      else if (type === 'flame') drawSprite('game/projectiles/flame_' + (Math.floor(performance.now() / 70 + id) % 2) + '.png', bx, by, Math.atan2(vy, vx), undefined, undefined, 0, 1.5);
       else if (type === 'mine') drawSprite('game/projectiles/mine.png', bx, by, 0);
       else if (type === 'laser') drawBeam('game/projectiles/laser.png', ox, oy, Math.atan2(vy, vx), Math.hypot(x - ox, y - oy), 1.8);
       else drawSprite('game/projectiles/' + type + '.png', bx, by, Math.atan2(vy, vx), undefined, undefined, 0, 1.8);
@@ -257,6 +282,39 @@
     for (const e of effects) drawSprite('game/particles/explosion_' + Math.floor((t - e.t) / 45) + '.png', e.x, e.y, 0, undefined, undefined, 0, e.s);
   }
 
+  function drawRewardEffects() {
+    const t = performance.now();
+    rewardEffects = rewardEffects.filter(e => t - e.t < 1100);
+    for (const e of rewardEffects) {
+      const label = e.reward === 'health'
+        ? e.amount ? `HEALTH +${e.amount}` : 'HEALTH FULL'
+        : e.reward === 'ammo' ? e.amount ? `AMMO +${e.amount}` : 'AMMO FULL'
+          : e.reward === 'freeze' ? 'FREEZE 3s' : 'CRATE';
+      ctx.save();
+      ctx.globalAlpha = 1 - (t - e.t) / 1100;
+      ctx.font = 'bold 14px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0,0,0,.8)';
+      ctx.strokeText(label, e.x, e.y - 28 - (t - e.t) * 0.02);
+      ctx.fillStyle = e.reward === 'freeze' ? '#7cecff' : '#fff';
+      ctx.fillText(label, e.x, e.y - 28 - (t - e.t) * 0.02);
+      ctx.restore();
+    }
+  }
+
+  function drawFog(visionCenter) {
+    if (!visionCenter) return;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(cam.x, cam.y, vw, vh);
+    ctx.moveTo(visionCenter.x + VISION_RANGE, visionCenter.y);
+    ctx.arc(visionCenter.x, visionCenter.y, VISION_RANGE, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(105, 110, 120, 0.58)';
+    ctx.fill('evenodd');
+    ctx.restore();
+  }
+
   function render() {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.imageSmoothingEnabled = false;
@@ -265,24 +323,30 @@
 
     const a = Math.min(1, acc / DT);
     const mp = me && prev && joined ? { x: lerp(prev.x, me.x, a), y: lerp(prev.y, me.y, a), hull: lerpAng(prev.hull, me.hull, a), turret: lerpAng(prev.turret, me.turret, a) } : null;
+    const visionCenter = joined && latest ? (mp || latest.pm.get(myId)) : null;
     const ww = MW * TILE, wh = MH * TILE, tx = mp ? mp.x : ww / 2, ty = mp ? mp.y : wh / 2;
     cam.x = ww <= vw ? (ww - vw) / 2 : Math.max(0, Math.min(ww - vw, tx - vw / 2));
     cam.y = wh <= vh ? (wh - vh) / 2 : Math.max(0, Math.min(wh - vh, ty - vh / 2));
     ctx.translate(-Math.round(cam.x), -Math.round(cam.y));
 
-    drawTiles();
-    drawObjects();
+    drawTiles(visionCenter);
+    drawObjects(visionCenter);
 
     if (latest) {
       const br = bracket();
       for (const [id, info] of latest.pm) {
         const ro = roster.get(id) || { name: '?', hue: 0 };
         if (id === myId && mp) drawTank(id, mp.x, mp.y, mp.hull, mp.turret, info, ro.hue, ro.name);
-        else if (id !== myId || !joined) { const s = remoteState(id, br); if (s) drawTank(id, s.x, s.y, s.hull, s.turret, info, ro.hue, ro.name); }
+        else if (id !== myId || !joined) {
+          const s = remoteState(id, br);
+          if (s && inVisionRange(s.x, s.y, visionCenter)) drawTank(id, s.x, s.y, s.hull, s.turret, info, ro.hue, ro.name);
+        }
       }
     }
     drawBullets();
     drawEffects();
+    drawRewardEffects();
+    drawFog(visionCenter);
 
     if (joined && latest) {
       const mine = latest.pm.get(myId);

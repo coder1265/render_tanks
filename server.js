@@ -14,8 +14,12 @@ const wss = new WebSocketServer({ server });
 
 // ---------- world ----------
 const map = S.genMap((Math.random() * 1e9) | 0);
-const brickHp = new Uint8Array(MW * MH);
-for (let i = 0; i < map.length; i++) if (map[i] === 2) brickHp[i] = 3;
+const tileHp = new Uint8Array(MW * MH);
+for (let i = 0; i < map.length; i++) {
+  if (map[i] === 2) tileHp[i] = 2;
+  else if (map[i] === 4) tileHp[i] = 4;
+  else if (map[i] === 6) tileHp[i] = 3;
+}
 
 const spawnCells = [];
 for (let y = 1; y < MH - 1; y++) for (let x = 1; x < MW - 1; x++) {
@@ -24,20 +28,23 @@ for (let y = 1; y < MH - 1; y++) for (let x = 1; x < MW - 1; x++) {
   if (ok) spawnCells.push([x * TILE + TILE / 2, y * TILE + TILE / 2]);
 }
 
-const WLIST = ['cannon', 'minigun', 'shotgun', 'rockets', 'laser', 'railgun', 'mines'];
+const WLIST = ['cannon', 'minigun', 'shotgun', 'rockets', 'laser', 'railgun', 'mines', 'ricochet', 'flamethrower'];
 const WEAPONS = {
-  cannon:  { cd: 0.55, speed: 560, dmg: 34, n: 1, spread: 0,    life: 1.6, type: 'cannon' },
-  minigun: { cd: 0.10, speed: 620, dmg: 7,  n: 1, spread: 0.08, life: 1.2, type: 'minigun' },
-  shotgun: { cd: 0.85, speed: 520, dmg: 11, n: 5, spread: 0.40, life: 0.55, type: 'shotgun' },
-  rockets: { cd: 1.00, speed: 380, dmg: 200, n: 1, spread: 0,    life: 5.0, type: 'rocket' },
-  laser:   { cd: 0.20, speed: 800, dmg: 25, n: 1, spread: 0,    life: 1.0, type: 'laser' },
-  railgun: { cd: 1.50, speed: 1000, dmg: 100, n: 1, spread: 0,   life: 2.0, type: 'railgun' },
-  mines:   { cd: 2.00, speed: 0, dmg: 50, n: 1, spread: 0,    life: 10.0, type: 'mine' }
+  cannon:  { cd: 0.55, speed: 560, dmg: 34, n: 1, spread: 0,    life: 1.6, type: 'cannon', moveSpeed: 205 },
+  minigun: { cd: 0.10, speed: 620, dmg: 7,  n: 1, spread: 0.08, life: 1.2, type: 'minigun', moveSpeed: 190 },
+  shotgun: { cd: 0.85, speed: 520, dmg: 11, n: 5, spread: 0.40, life: 0.55, type: 'shotgun', moveSpeed: 180 },
+  rockets: { cd: 1.00, speed: 380, dmg: 200, n: 1, spread: 0,    life: 5.0, type: 'rocket', moveSpeed: 165 },
+  laser:   { cd: 0.20, speed: 800, dmg: 25, n: 1, spread: 0,    life: 1.0, type: 'laser', moveSpeed: 185 },
+  railgun: { cd: 1.50, speed: 1000, dmg: 90, n: 1, spread: 0,   life: 2.0, type: 'railgun', moveSpeed: 140 },
+  mines:   { cd: 2.00, speed: 0, dmg: 50, n: 1, spread: 0,    life: 10.0, type: 'mine', moveSpeed: 110 },
+  ricochet: { cd: 0.65, speed: 560, dmg: 28, n: 1, spread: 0, life: 4.0, type: 'ricochet', moveSpeed: 170, bounces: 3 },
+  flamethrower: { cd: 0.14, speed: 260, dmg: 6, n: 3, spread: 0.65, life: 0.4, type: 'flame', moveSpeed: 155 }
 };
 const MAX_HP = 100, RESPAWN = 3, INVUL = 2, MUZZLE = 34;
+const PICKUP_AMOUNT = 30, FREEZE_DURATION = 3;
 const AMMO_CAPACITY = {
-  cannon: 80, minigun: 200, shotgun: 80, rockets: 10,
-  laser: 150, railgun: 40, mines: 50
+  cannon: 80, minigun: 200, shotgun: 50, rockets: 10,
+  laser: 20, railgun: 10, mines: 50, ricochet: 40, flamethrower: 100
 };
 const MAX_OBJECT_HP = { barrel: 50, crate: 100 };
 
@@ -74,7 +81,7 @@ function spawn(p) {
   }
   p.x = best[0]; p.y = best[1];
   p.hull = Math.random() * Math.PI * 2; p.turret = p.hull;
-  p.hp = MAX_HP; p.alive = true; p.invulUntil = now() + INVUL; p.fire = false;
+  p.hp = MAX_HP; p.alive = true; p.invulUntil = now() + INVUL; p.frozenUntil = 0; p.fire = false;
 }
 
 // ---------- networking ----------
@@ -91,7 +98,7 @@ wss.on('connection', (ws) => {
       p = { id, name: String(m.name || 'Tank').slice(0, 14), hue: ((id - 1) * 53) % 360,
             w: Math.max(0, WLIST.indexOf(m.weapon)), kills: 0, deaths: 0, lastSeq: 0,
             ammo: WLIST.map(w => AMMO_CAPACITY[w]),
-            nextFire: 0, respawnAt: 0, x: 0, y: 0, hull: 0, turret: 0, hp: MAX_HP, alive: false, fire: false, invulUntil: 0 };
+            nextFire: 0, respawnAt: 0, x: 0, y: 0, hull: 0, turret: 0, hp: MAX_HP, alive: false, fire: false, invulUntil: 0, frozenUntil: 0 };
       players.set(id, p);
       spawn(p);
       broadcast({ t: 'roster', list: roster() });
@@ -100,7 +107,8 @@ wss.on('connection', (ws) => {
       if (typeof m.seq !== 'number' || m.seq <= p.lastSeq) return;
       p.lastSeq = m.seq;
       if (!p.alive) { p.fire = false; return; }
-      S.stepTank(map, p, { mx: +m.mx || 0, my: +m.my || 0, aim: +m.aim || 0 });
+      if (now() < p.frozenUntil) { p.fire = false; return; }
+      S.stepTank(map, p, { mx: +m.mx || 0, my: +m.my || 0, aim: +m.aim || 0 }, WEAPONS[WLIST[p.w]].moveSpeed);
       for (const o of objects) {
         if (!o.alive) continue;
         const dx = p.x - o.x, dy = p.y - o.y, d = Math.hypot(dx, dy);
@@ -138,6 +146,7 @@ function shoot(p, t) {
       vx: Math.cos(a) * w.speed, vy: Math.sin(a) * w.speed, speed: w.speed,
       owner: p.id, dmg: w.dmg, life: w.life, type: w.type,
       weapon: p.w,
+      bounces: w.bounces || 0,
       armAt: isMine ? t + 0.75 : 0
     });
   }
@@ -180,11 +189,28 @@ function hitObject(x, y, dmg, ownerId, weaponIndex) {
       else {
         o.alive = false;
         o.respawnAt = now() + 20;
-        events.push({ k: 'crate', x: o.x, y: o.y });
         const owner = players.get(ownerId);
+        const reward = ['health', 'ammo', 'freeze'][(Math.random() * 3) | 0];
+        const event = { k: 'crate', x: o.x, y: o.y, reward };
         if (owner) {
-          const ammoIndex = Number.isInteger(weaponIndex) && WLIST[weaponIndex] ? weaponIndex : owner.w;
-          owner.ammo[ammoIndex] = Math.min(AMMO_CAPACITY[WLIST[ammoIndex]], owner.ammo[ammoIndex] + 30);
+          if (reward === 'health') {
+            event.amount = Math.min(PICKUP_AMOUNT, MAX_HP - owner.hp);
+            owner.hp += event.amount;
+          } else if (reward === 'ammo') {
+            const ammoIndex = Number.isInteger(weaponIndex) && WLIST[weaponIndex] ? weaponIndex : owner.w;
+            event.amount = Math.min(PICKUP_AMOUNT, AMMO_CAPACITY[WLIST[ammoIndex]] - owner.ammo[ammoIndex]);
+            owner.ammo[ammoIndex] += event.amount;
+          } else {
+            const freezeUntil = now() + FREEZE_DURATION;
+            event.duration = FREEZE_DURATION;
+            for (const opponent of players.values()) {
+              if (opponent.id !== ownerId && opponent.alive) {
+                opponent.frozenUntil = Math.max(opponent.frozenUntil, freezeUntil);
+                opponent.fire = false;
+              }
+            }
+          }
+          events.push(event);
         }
       }
     }
@@ -195,10 +221,14 @@ function hitObject(x, y, dmg, ownerId, weaponIndex) {
 
 function hitTile(tx, ty, x, y) {
   const i = ty * MW + tx;
-  if (tx >= 0 && ty >= 0 && tx < MW && ty < MH && (map[i] === 2 || map[i] === 3)) {
-    brickHp[i]--;
+  if (tx >= 0 && ty >= 0 && tx < MW && ty < MH &&
+      [2, 3, 4, 5, 6, 7].includes(map[i])) {
+    tileHp[i]--;
     const old = map[i];
-    if (brickHp[i] <= 0) map[i] = 0; else if (brickHp[i] === 1) map[i] = 3;
+    if (tileHp[i] <= 0) map[i] = 0;
+    else if (map[i] === 2) map[i] = 3;
+    else if (map[i] === 4) map[i] = 5;
+    else if (map[i] === 6) map[i] = 7;
     if (map[i] !== old) events.push({ k: 'tile', i, v: map[i] });
   }
   events.push({ k: 'hit', x, y });
@@ -209,7 +239,7 @@ function tick() {
 
   for (const p of players.values()) {
     if (!p.alive && t >= p.respawnAt) spawn(p);
-    if (p.alive && p.fire && t >= p.nextFire) shoot(p, t);
+    if (p.alive && p.fire && t >= p.nextFire && t >= p.frozenUntil) shoot(p, t);
   }
 
   for (const o of objects) {
@@ -241,9 +271,32 @@ function tick() {
 
     const steps = Math.ceil((b.speed * DT) / 10);
     for (let s = 0; s < steps && b.life > 0; s++) {
+      const oldX = b.x, oldY = b.y;
       b.x += (b.vx * DT) / steps; b.y += (b.vy * DT) / steps;
       const tx = Math.floor(b.x / TILE), ty = Math.floor(b.y / TILE);
-      if (S.solidAt(map, tx, ty)) { hitTile(tx, ty, b.x, b.y); b.life = 0; break; }
+      if (S.solidAt(map, tx, ty)) {
+        if (b.type === 'ricochet') {
+          const blockedX = S.solidAt(map, tx, Math.floor(oldY / TILE));
+          const blockedY = S.solidAt(map, Math.floor(oldX / TILE), ty);
+          hitTile(tx, ty, b.x, b.y);
+          if (!S.solidAt(map, tx, ty)) continue;
+          if (b.bounces > 0) {
+            if (blockedX !== blockedY) {
+              if (blockedX) b.vx = -b.vx;
+              else b.vy = -b.vy;
+            } else {
+              b.vx = -b.vx;
+              b.vy = -b.vy;
+            }
+            b.x = oldX; b.y = oldY; b.bounces--;
+            continue;
+          }
+        } else {
+          hitTile(tx, ty, b.x, b.y);
+        }
+        b.life = 0;
+        break;
+      }
       if (hitObject(b.x, b.y, b.dmg, b.owner, b.weapon)) { b.life = 0; break; }
       for (const p of players.values()) {
         if (!p.alive || p.id === b.owner || t < p.invulUntil) continue;
@@ -267,7 +320,7 @@ function tick() {
       t: 's',
       p: [...players.values()].map(p => [p.id, +p.x.toFixed(2), +p.y.toFixed(2), +p.hull.toFixed(3), +p.turret.toFixed(3),
         p.hp, p.alive ? 1 : 0, p.kills, p.deaths, p.lastSeq, p.w, t < p.invulUntil ? 1 : 0,
-        p.ammo.map(v => Math.floor(v))]),
+        p.ammo.map(v => Math.floor(v)), WEAPONS[WLIST[p.w]].moveSpeed, t < p.frozenUntil ? 1 : 0]),
       b: bullets.map(b => [b.id, +b.x.toFixed(1), +b.y.toFixed(1), +b.vx.toFixed(1), +b.vy.toFixed(1), b.type,
         +b.ox.toFixed(1), +b.oy.toFixed(1)]),
       o: objects.filter(o => o.alive).map(o => [o.id, o.x, o.y, o.type, o.hp, o.maxHp]),
