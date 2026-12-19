@@ -17,13 +17,13 @@ Open it in two browser tabs to test.
 4. Open the `.onrender.com` URL. WebSockets work on the free tier; it sleeps after ~15 min idle, so the first load can take ~30 s.
 
 ## Controls
-WASD / arrows drive · mouse aims the turret · click fires · 1-7 switch weapon (cannon, minigun, shotgun, rockets, laser, railgun, mines)
+WASD / arrows drive · mouse aims the turret · click fires · 1-7 switch weapon (cannon, minigun, shotgun, rockets, laser, railgun, mines). Ammo does not regenerate and each weapon has its own reserve capacity (minigun 200, mines 50); damaged barrels explode when destroyed and crates have health and restore 30 ammo to the weapon that destroyed them.
 
 ## How it works
 - `server.js` – authoritative: 30 Hz tick, tile map, bullets, damage, respawns, scores.
 - `public/sim.js` – map generator + tank movement/collision, shared by server and browser so the client can predict its own tank and replay unacknowledged inputs after each snapshot.
 - `public/client.js` – canvas renderer. Your tank is predicted; other tanks are interpolated 100 ms in the past.
-- Map is generated from a seed on server start (4-way symmetric, enclosed pockets filled). Bricks take 3 hits.
+- Map is generated from a seed on server start (40×28 tiles, 4-way symmetric, enclosed pockets filled). Bricks take 3 hits.
 - Each player is a hue-shifted copy of the orange player sprites.
 
 ## Ideas for next steps

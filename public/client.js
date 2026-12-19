@@ -2,6 +2,7 @@
   const S = TankSim;
   const { TILE, MW, MH, DT, angDiff } = S;
   const WEAPONS = ['cannon', 'minigun', 'shotgun', 'rockets', 'laser', 'railgun', 'mines'];
+  const AMMO_CAPACITY = [80, 200, 80, 60, 150, 40, 50];
   const TURRETS = ['cannon', 'minigun', 'shotgun', 'rockets', 'laser', 'railgun', 'cannon'];
   const INTERP_MS = 100;              // remote players are shown this far in the past
   const HULL_PIVOT = [20.5, 21];      // hull sprite centre (41x42)
@@ -71,7 +72,7 @@
   const cam = { x: 0, y: 0 };
   let acc = 0;
 
-  const parseP = (a) => ({ id: a[0], x: a[1], y: a[2], hull: a[3], turret: a[4], hp: a[5], alive: a[6], kills: a[7], deaths: a[8], seq: a[9], w: a[10], inv: a[11] });
+  const parseP = (a) => ({ id: a[0], x: a[1], y: a[2], hull: a[3], turret: a[4], hp: a[5], alive: a[6], kills: a[7], deaths: a[8], seq: a[9], w: a[10], inv: a[11], ammo: a[12] || [] });
 
   // ---------- networking ----------
   function connect() {
@@ -92,7 +93,7 @@
   function onSnapshot(m) {
     const t = performance.now();
     const pm = new Map(m.p.map(a => { const p = parseP(a); return [p.id, p]; }));
-    latest = { t, pm, bullets: m.b };
+    latest = { t, pm, bullets: m.b, objects: m.o || [] };
     snaps.push(latest);
     while (snaps.length > 30) snaps.shift();
 
@@ -181,7 +182,7 @@
     if (info.inv) ctx.globalAlpha = 0.45 + 0.35 * Math.sin(performance.now() / 70);
     ctx.fillStyle = 'rgba(0,0,0,.25)';
     ctx.beginPath(); ctx.ellipse(x + 3, y + 5, 22, 20, 0, 0, Math.PI * 2); ctx.fill();
-    drawSprite('game/player/body_' + (Math.floor(tr.d / 5) & 1) + '.png', x, y, hull + Math.PI / 2, HULL_PIVOT[0], HULL_PIVOT[1], hue);
+    drawSprite('game/player/body_' + (Math.floor(tr.d / 5) & 1) + '.png', x, y, hull + Math.PI, HULL_PIVOT[0], HULL_PIVOT[1], hue);
     drawSprite('game/player/' + TURRETS[info.w] + '.png', x, y, turret, TURRET_PIVOT[0], TURRET_PIVOT[1], hue);
     ctx.restore();
 
@@ -213,17 +214,41 @@
     }
   }
 
+  function drawObjects() {
+    if (!latest) return;
+    for (const [, x, y, type, hp, maxHp] of latest.objects) {
+      drawSprite('game/' + type + '.png', x, y, 0);
+      if (hp < maxHp) {
+        ctx.fillStyle = 'rgba(0,0,0,.65)';
+        ctx.fillRect(x - 20, y - 27, 40, 5);
+        ctx.fillStyle = '#e04b3a';
+        ctx.fillRect(x - 19, y - 26, 38 * hp / maxHp, 3);
+      }
+    }
+  }
+
   function drawBullets() {
     if (!latest) return;
     const dt = Math.min((performance.now() - latest.t) / 1000, 0.1);
-    for (const [, x, y, vx, vy, type] of latest.bullets) {
+    for (const [, x, y, vx, vy, type, ox, oy] of latest.bullets) {
       const bx = x + vx * dt, by = y + vy * dt;
       if (type === 'rocket') drawSprite('game/projectiles/rocket_' + (Math.floor(performance.now() / 60) % 3) + '.png', bx, by, Math.atan2(vy, vx));
-      else if (type === 'railgun') drawSprite('game/projectiles/railgun_' + (Math.floor(performance.now() / 80) % 2) + '.png', bx, by, Math.atan2(vy, vx));
+      else if (type === 'railgun') drawBeam('game/projectiles/railgun_' + (Math.floor(performance.now() / 80) % 2) + '.png', ox, oy, Math.atan2(vy, vx), Math.hypot(x - ox, y - oy));
       else if (type === 'mine') drawSprite('game/projectiles/mine.png', bx, by, 0);
-      else if (type === 'laser') drawSprite('game/projectiles/laser.png', bx, by, Math.atan2(vy, vx), undefined, undefined, 0, 1.8);
+      else if (type === 'laser') drawBeam('game/projectiles/laser.png', ox, oy, Math.atan2(vy, vx), Math.hypot(x - ox, y - oy), 1.8);
       else drawSprite('game/projectiles/' + type + '.png', bx, by, Math.atan2(vy, vx), undefined, undefined, 0, 1.8);
     }
+  }
+
+  function drawBeam(name, x, y, angle, length, heightScale = 1) {
+    if (length <= 0) return;
+    const image = sprite(name);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.drawImage(image, 0, 0, image.width, image.height,
+      0, -image.height * heightScale / 2, length, image.height * heightScale);
+    ctx.restore();
   }
 
   function drawEffects() {
@@ -246,6 +271,7 @@
     ctx.translate(-Math.round(cam.x), -Math.round(cam.y));
 
     drawTiles();
+    drawObjects();
 
     if (latest) {
       const br = bracket();
@@ -270,7 +296,13 @@
   setInterval(() => {
     if (!latest) return;
     const mine = latest.pm.get(myId);
-    for (const s of hud.children) s.classList.toggle('on', !!mine && +s.dataset.w === mine.w);
+    for (const s of hud.children) {
+      const w = +s.dataset.w;
+      const active = !!mine && w === mine.w;
+      s.classList.toggle('on', active);
+      if (mine && mine.ammo) s.textContent = `${w + 1} ${WEAPONS[w]} · ${mine.ammo[w] ?? 0}/${AMMO_CAPACITY[w]}`;
+      else s.textContent = `${w + 1} ${WEAPONS[w]}`;
+    }
     const rows = [...latest.pm.values()].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
     $('board').innerHTML = rows.map(p => `<div class="${p.id === myId ? 'me' : ''}"><span>${(roster.get(p.id) || { name: '?' }).name.replace(/</g, '&lt;')}</span><span>${p.kills} / ${p.deaths}</span></div>`).join('') || '';
   }, 250);

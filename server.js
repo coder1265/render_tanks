@@ -29,16 +29,36 @@ const WEAPONS = {
   cannon:  { cd: 0.55, speed: 560, dmg: 34, n: 1, spread: 0,    life: 1.6, type: 'cannon' },
   minigun: { cd: 0.10, speed: 620, dmg: 7,  n: 1, spread: 0.08, life: 1.2, type: 'minigun' },
   shotgun: { cd: 0.85, speed: 520, dmg: 11, n: 5, spread: 0.40, life: 0.55, type: 'shotgun' },
-  rockets: { cd: 1.00, speed: 380, dmg: 48, n: 1, spread: 0,    life: 5.0, type: 'rocket' },
+  rockets: { cd: 1.00, speed: 380, dmg: 200, n: 1, spread: 0,    life: 5.0, type: 'rocket' },
   laser:   { cd: 0.20, speed: 800, dmg: 25, n: 1, spread: 0,    life: 1.0, type: 'laser' },
   railgun: { cd: 1.50, speed: 1000, dmg: 100, n: 1, spread: 0,   life: 2.0, type: 'railgun' },
   mines:   { cd: 2.00, speed: 0, dmg: 50, n: 1, spread: 0,    life: 10.0, type: 'mine' }
 };
 const MAX_HP = 100, RESPAWN = 3, INVUL = 2, MUZZLE = 34;
+const AMMO_CAPACITY = {
+  cannon: 80, minigun: 200, shotgun: 80, rockets: 10,
+  laser: 150, railgun: 40, mines: 50
+};
+const MAX_OBJECT_HP = { barrel: 50, crate: 100 };
 
 const players = new Map();
 let bullets = [], events = [], nextId = 1, bid = 1;
 const now = () => Date.now() / 1000;
+
+const objects = [];
+let objectId = 1;
+for (let i = 0; i < 18; i++) {
+  if (!spawnCells.length) break;
+  const c = spawnCells[(Math.random() * spawnCells.length) | 0];
+  const tx = Math.floor(c[0] / TILE), ty = Math.floor(c[1] / TILE);
+  if (spawnCells.some(([x, y]) => Math.hypot(x - c[0], y - c[1]) < 120)) {
+    const type = i % 3 === 0 ? 'barrel' : 'crate';
+    objects.push({ id: objectId++, x: c[0], y: c[1], tx, ty, type,
+      hp: MAX_OBJECT_HP[type], maxHp: MAX_OBJECT_HP[type],
+      alive: true, respawnAt: 0 });
+  }
+  if (objects.length >= 14) break;
+}
 
 function send(ws, o) { if (ws.readyState === 1) ws.send(typeof o === 'string' ? o : JSON.stringify(o)); }
 function broadcast(o) { const s = JSON.stringify(o); for (const p of wss.clients) send(p, s); }
@@ -70,6 +90,7 @@ wss.on('connection', (ws) => {
     if (m.t === 'join' && !p) {
       p = { id, name: String(m.name || 'Tank').slice(0, 14), hue: ((id - 1) * 53) % 360,
             w: Math.max(0, WLIST.indexOf(m.weapon)), kills: 0, deaths: 0, lastSeq: 0,
+            ammo: WLIST.map(w => AMMO_CAPACITY[w]),
             nextFire: 0, respawnAt: 0, x: 0, y: 0, hull: 0, turret: 0, hp: MAX_HP, alive: false, fire: false, invulUntil: 0 };
       players.set(id, p);
       spawn(p);
@@ -80,6 +101,15 @@ wss.on('connection', (ws) => {
       p.lastSeq = m.seq;
       if (!p.alive) { p.fire = false; return; }
       S.stepTank(map, p, { mx: +m.mx || 0, my: +m.my || 0, aim: +m.aim || 0 });
+      for (const o of objects) {
+        if (!o.alive) continue;
+        const dx = p.x - o.x, dy = p.y - o.y, d = Math.hypot(dx, dy);
+        const radius = TANK_R + 20;
+        if (d < radius) {
+          if (d > 0.001) { const k = (radius - d) / d; p.x += dx * k; p.y += dy * k; }
+          else p.y -= radius;
+        }
+      }
       p.fire = !!m.fire;
     } else if (m.t === 'weapon') {
       const w = WLIST.indexOf(m.w); if (w >= 0) p.w = w;
@@ -94,19 +124,73 @@ wss.on('connection', (ws) => {
 // ---------- game loop ----------
 function shoot(p, t) {
   const w = WEAPONS[WLIST[p.w]];
+  if (p.ammo[p.w] < 1) return;
+  p.ammo[p.w] = Math.max(0, p.ammo[p.w] - 1);
   p.nextFire = t + w.cd;
   for (let i = 0; i < w.n; i++) {
     const off = w.n > 1 ? (i / (w.n - 1) - 0.5) * w.spread : (Math.random() - 0.5) * w.spread;
     const a = p.turret + off;
     const isMine = w.type === 'mine';
+    const ox = isMine ? p.x : p.x + Math.cos(p.turret) * MUZZLE;
+    const oy = isMine ? p.y : p.y + Math.sin(p.turret) * MUZZLE;
     bullets.push({
-      id: bid++, x: isMine ? p.x : p.x + Math.cos(p.turret) * MUZZLE,
-      y: isMine ? p.y : p.y + Math.sin(p.turret) * MUZZLE,
+      id: bid++, x: ox, y: oy, ox, oy,
       vx: Math.cos(a) * w.speed, vy: Math.sin(a) * w.speed, speed: w.speed,
       owner: p.id, dmg: w.dmg, life: w.life, type: w.type,
+      weapon: p.w,
       armAt: isMine ? t + 0.75 : 0
     });
   }
+}
+
+function explodeBarrel(barrel, ownerId) {
+  if (!barrel.alive) return;
+  barrel.alive = false;
+  barrel.respawnAt = now() + 25;
+  events.push({ k: 'boom', x: barrel.x, y: barrel.y });
+
+  for (const p of players.values()) {
+    if (!p.alive || now() < p.invulUntil) continue;
+    const d = Math.hypot(p.x - barrel.x, p.y - barrel.y);
+    if (d < 82) {
+      p.hp -= Math.round(70 * (1 - d / 82));
+      if (p.hp <= 0) {
+        p.alive = false; p.fire = false; p.deaths++; p.respawnAt = now() + RESPAWN;
+        const killer = players.get(ownerId); if (killer) killer.kills++;
+        events.push({ k: 'boom', x: p.x, y: p.y });
+      }
+    }
+  }
+
+  for (const other of objects) {
+    if (other !== barrel && other.alive && other.type === 'barrel' &&
+        Math.hypot(other.x - barrel.x, other.y - barrel.y) < 75) {
+      explodeBarrel(other, ownerId);
+    }
+  }
+}
+
+function hitObject(x, y, dmg, ownerId, weaponIndex) {
+  for (const o of objects) {
+    if (!o.alive || Math.hypot(o.x - x, o.y - y) > 24) continue;
+    o.hp -= dmg;
+    events.push({ k: 'hit', x, y });
+    if (o.hp <= 0) {
+      if (o.type === 'barrel') explodeBarrel(o, ownerId);
+      else {
+        o.alive = false;
+        o.respawnAt = now() + 20;
+        events.push({ k: 'crate', x: o.x, y: o.y });
+        const owner = players.get(ownerId);
+        if (owner) {
+          const ammoIndex = Number.isInteger(weaponIndex) && WLIST[weaponIndex] ? weaponIndex : owner.w;
+          owner.ammo[ammoIndex] = Math.min(AMMO_CAPACITY[WLIST[ammoIndex]], owner.ammo[ammoIndex] + 30);
+        }
+      }
+    }
+    return true;
+  }
+  return false;
 }
 
 function hitTile(tx, ty, x, y) {
@@ -126,6 +210,13 @@ function tick() {
   for (const p of players.values()) {
     if (!p.alive && t >= p.respawnAt) spawn(p);
     if (p.alive && p.fire && t >= p.nextFire) shoot(p, t);
+  }
+
+  for (const o of objects) {
+    if (!o.alive && t >= o.respawnAt) {
+      o.alive = true;
+      o.hp = o.maxHp;
+    }
   }
 
   for (const b of bullets) {
@@ -153,6 +244,7 @@ function tick() {
       b.x += (b.vx * DT) / steps; b.y += (b.vy * DT) / steps;
       const tx = Math.floor(b.x / TILE), ty = Math.floor(b.y / TILE);
       if (S.solidAt(map, tx, ty)) { hitTile(tx, ty, b.x, b.y); b.life = 0; break; }
+      if (hitObject(b.x, b.y, b.dmg, b.owner, b.weapon)) { b.life = 0; break; }
       for (const p of players.values()) {
         if (!p.alive || p.id === b.owner || t < p.invulUntil) continue;
         if (Math.hypot(p.x - b.x, p.y - b.y) < TANK_R + 4) {
@@ -174,8 +266,11 @@ function tick() {
     const snap = {
       t: 's',
       p: [...players.values()].map(p => [p.id, +p.x.toFixed(2), +p.y.toFixed(2), +p.hull.toFixed(3), +p.turret.toFixed(3),
-        p.hp, p.alive ? 1 : 0, p.kills, p.deaths, p.lastSeq, p.w, t < p.invulUntil ? 1 : 0]),
-      b: bullets.map(b => [b.id, +b.x.toFixed(1), +b.y.toFixed(1), +b.vx.toFixed(1), +b.vy.toFixed(1), b.type]),
+        p.hp, p.alive ? 1 : 0, p.kills, p.deaths, p.lastSeq, p.w, t < p.invulUntil ? 1 : 0,
+        p.ammo.map(v => Math.floor(v))]),
+      b: bullets.map(b => [b.id, +b.x.toFixed(1), +b.y.toFixed(1), +b.vx.toFixed(1), +b.vy.toFixed(1), b.type,
+        +b.ox.toFixed(1), +b.oy.toFixed(1)]),
+      o: objects.filter(o => o.alive).map(o => [o.id, o.x, o.y, o.type, o.hp, o.maxHp]),
       e: events,
     };
     broadcast(snap);

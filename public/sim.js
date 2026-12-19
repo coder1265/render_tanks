@@ -3,7 +3,7 @@
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.TankSim = factory();
 })(this, function () {
-  const TILE = 54, MW = 30, MH = 20;
+  const TILE = 54, MW = 40, MH = 28;
   const DT = 1 / 30;               // fixed simulation step
   const TANK_R = 18;               // hull collision radius
   const SPEED = 175;               // px/s
@@ -29,7 +29,7 @@
     for (let y = 0; y < MH; y++) { set(0, y, 1); set(MW - 1, y, 1); }
 
     // random wall/brick strips in one quadrant, mirrored to all four (fair + symmetric)
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 30; i++) {
       const cx = 2 + Math.floor(r() * (hw - 2)), cy = 2 + Math.floor(r() * (hh - 2));
       const v = r() < 0.4 ? 1 : 2, horiz = r() < 0.5, len = 1 + Math.floor(r() * 4);
       for (let k = 0; k < len; k++) {
