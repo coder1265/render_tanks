@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Awesome Tanks MP</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; background: #161d16; overflow: hidden; font-family: system-ui, sans-serif; color: #fff; user-select: none; }
+  canvas { display: block; cursor: crosshair; }
+  #overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.55); }
+  #card { background: #2a2118; border: 3px solid #e8892b; border-radius: 12px; padding: 24px 28px; width: 280px; text-align: center; }
+  #card h1 { margin: 0 0 14px; font-size: 24px; color: #ffb347; }
+  #card input, #card select, #card button { width: 100%; box-sizing: border-box; padding: 10px; margin-top: 8px; font-size: 16px; border-radius: 6px; border: 0; }
+  #card button { background: #e8892b; color: #fff; font-weight: 700; cursor: pointer; }
+  #card button:disabled { opacity: .5; cursor: default; }
+  #card p { font-size: 12px; opacity: .75; margin: 12px 0 0; line-height: 1.5; }
+  #board { position: fixed; top: 10px; right: 10px; background: rgba(0,0,0,.45); padding: 8px 12px; border-radius: 8px; font-size: 13px; min-width: 150px; pointer-events: none; }
+  #board div { display: flex; justify-content: space-between; gap: 14px; padding: 1px 0; }
+  #board .me { color: #ffb347; font-weight: 700; }
+  #hud { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; pointer-events: none; }
+  #hud span { background: rgba(0,0,0,.45); padding: 4px 10px; border-radius: 6px; font-size: 13px; opacity: .6; }
+  #hud span.on { opacity: 1; outline: 2px solid #ffb347; }
+  #msg { position: fixed; top: 40%; width: 100%; text-align: center; font-size: 28px; font-weight: 700; text-shadow: 0 2px 6px #000; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="board"></div>
+<div id="hud"></div>
+<div id="msg"></div>
+<div id="overlay"><div id="card">
+  <h1>Awesome Tanks MP</h1>
+  <input id="name" maxlength="14" placeholder="Your name" autofocus>
+  <select id="weapon">
+    <option value="cannon">Cannon</option><option value="minigun">Minigun</option>
+    <option value="shotgun">Shotgun</option><option value="rockets">Rockets</option>
+  </select>
+  <button id="play" disabled>Connecting…</button>
+  <p>WASD / arrows: drive &nbsp;•&nbsp; Mouse: aim turret<br>Click: fire &nbsp;•&nbsp; 1-4: switch weapon</p>
+</div></div>
+<script src="sim.js"></script>
+<script src="client.js"></script>
+</body>
+</html>
