@@ -33,7 +33,7 @@ const WEAPONS = {
   cannon:  { cd: 0.55, speed: 560, dmg: 34, n: 1, spread: 0,    life: 1.6, type: 'cannon', moveSpeed: 205 },
   minigun: { cd: 0.10, speed: 620, dmg: 7,  n: 1, spread: 0.08, life: 1.2, type: 'minigun', moveSpeed: 190 },
   shotgun: { cd: 0.85, speed: 520, dmg: 11, n: 5, spread: 0.40, life: 0.55, type: 'shotgun', moveSpeed: 180 },
-  rockets: { cd: 1.00, speed: 380, dmg: 200, n: 1, spread: 0,    life: 5.0, type: 'rocket', moveSpeed: 165 },
+  rockets: { cd: 1.00, speed: 260, dmg: 200, n: 1, spread: 0,    life: 5.0, type: 'rocket', moveSpeed: 165 },
   laser:   { cd: 0.20, speed: 800, dmg: 25, n: 1, spread: 0,    life: 1.0, type: 'laser', moveSpeed: 185 },
   railgun: { cd: 1.50, speed: 1000, dmg: 90, n: 1, spread: 0,   life: 2.0, type: 'railgun', moveSpeed: 140 },
   mines:   { cd: 2.00, speed: 0, dmg: 50, n: 1, spread: 0,    life: 10.0, type: 'mine', moveSpeed: 110 },
@@ -81,7 +81,8 @@ function spawn(p) {
   }
   p.x = best[0]; p.y = best[1];
   p.hull = Math.random() * Math.PI * 2; p.turret = p.hull;
-  p.hp = MAX_HP; p.alive = true; p.invulUntil = now() + INVUL; p.frozenUntil = 0; p.fire = false;
+  p.hp = MAX_HP; p.alive = true; p.invulUntil = now() + INVUL; p.frozenUntil = 0;
+  p.guidedRocketId = null; p.guidedAim = p.turret; p.fire = false;
 }
 
 // ---------- networking ----------
@@ -98,7 +99,8 @@ wss.on('connection', (ws) => {
       p = { id, name: String(m.name || 'Tank').slice(0, 14), hue: ((id - 1) * 53) % 360,
             w: Math.max(0, WLIST.indexOf(m.weapon)), kills: 0, deaths: 0, lastSeq: 0,
             ammo: WLIST.map(w => AMMO_CAPACITY[w]),
-            nextFire: 0, respawnAt: 0, x: 0, y: 0, hull: 0, turret: 0, hp: MAX_HP, alive: false, fire: false, invulUntil: 0, frozenUntil: 0 };
+            nextFire: 0, respawnAt: 0, x: 0, y: 0, hull: 0, turret: 0, hp: MAX_HP, alive: false,
+            fire: false, invulUntil: 0, frozenUntil: 0, guidedRocketId: null, guidedAim: 0 };
       players.set(id, p);
       spawn(p);
       broadcast({ t: 'roster', list: roster() });
@@ -108,17 +110,25 @@ wss.on('connection', (ws) => {
       p.lastSeq = m.seq;
       if (!p.alive) { p.fire = false; return; }
       if (now() < p.frozenUntil) { p.fire = false; return; }
-      S.stepTank(map, p, { mx: +m.mx || 0, my: +m.my || 0, aim: +m.aim || 0 }, WEAPONS[WLIST[p.w]].moveSpeed);
-      for (const o of objects) {
-        if (!o.alive) continue;
-        const dx = p.x - o.x, dy = p.y - o.y, d = Math.hypot(dx, dy);
-        const radius = TANK_R + 20;
-        if (d < radius) {
-          if (d > 0.001) { const k = (radius - d) / d; p.x += dx * k; p.y += dy * k; }
-          else p.y -= radius;
+      const aim = +m.aim || 0;
+      const guidedRocket = bullets.find(b => b.id === p.guidedRocketId && b.type === 'rocket');
+      if (guidedRocket) {
+        p.guidedAim = aim;
+        S.stepTank(map, p, { mx: 0, my: 0, aim }, WEAPONS[WLIST[p.w]].moveSpeed);
+        p.fire = false;
+      } else {
+        S.stepTank(map, p, { mx: +m.mx || 0, my: +m.my || 0, aim }, WEAPONS[WLIST[p.w]].moveSpeed);
+        for (const o of objects) {
+          if (!o.alive) continue;
+          const dx = p.x - o.x, dy = p.y - o.y, d = Math.hypot(dx, dy);
+          const radius = TANK_R + 20;
+          if (d < radius) {
+            if (d > 0.001) { const k = (radius - d) / d; p.x += dx * k; p.y += dy * k; }
+            else p.y -= radius;
+          }
         }
+        p.fire = !!m.fire;
       }
-      p.fire = !!m.fire;
     } else if (m.t === 'weapon') {
       const w = WLIST.indexOf(m.w); if (w >= 0) p.w = w;
     }
@@ -141,14 +151,19 @@ function shoot(p, t) {
     const isMine = w.type === 'mine';
     const ox = isMine ? p.x : p.x + Math.cos(p.turret) * MUZZLE;
     const oy = isMine ? p.y : p.y + Math.sin(p.turret) * MUZZLE;
+    const id = bid++;
     bullets.push({
-      id: bid++, x: ox, y: oy, ox, oy,
+      id, x: ox, y: oy, ox, oy,
       vx: Math.cos(a) * w.speed, vy: Math.sin(a) * w.speed, speed: w.speed,
       owner: p.id, dmg: w.dmg, life: w.life, type: w.type,
       weapon: p.w,
       bounces: w.bounces || 0,
       armAt: isMine ? t + 0.75 : 0
     });
+    if (w.type === 'rocket') {
+      p.guidedRocketId = id;
+      p.guidedAim = p.turret;
+    }
   }
 }
 
@@ -239,7 +254,7 @@ function tick() {
 
   for (const p of players.values()) {
     if (!p.alive && t >= p.respawnAt) spawn(p);
-    if (p.alive && p.fire && t >= p.nextFire && t >= p.frozenUntil) shoot(p, t);
+    if (p.alive && p.fire && !p.guidedRocketId && t >= p.nextFire && t >= p.frozenUntil) shoot(p, t);
   }
 
   for (const o of objects) {
@@ -267,6 +282,17 @@ function tick() {
       }
       b.life -= DT;
       continue;
+    }
+
+    if (b.type === 'rocket') {
+      const controller = players.get(b.owner);
+      if (controller?.alive && controller.guidedRocketId === b.id) {
+        const heading = Math.atan2(b.vy, b.vx);
+        const turn = S.angDiff(heading, controller.guidedAim);
+        const nextHeading = heading + Math.max(-4 * DT, Math.min(4 * DT, turn));
+        b.vx = Math.cos(nextHeading) * b.speed;
+        b.vy = Math.sin(nextHeading) * b.speed;
+      }
     }
 
     const steps = Math.ceil((b.speed * DT) / 10);
@@ -314,13 +340,21 @@ function tick() {
     b.life -= DT;
   }
   bullets = bullets.filter(b => b.life > 0);
+  const liveBulletIds = new Set(bullets.map(b => b.id));
+  for (const p of players.values()) {
+    if (p.guidedRocketId !== null && (!p.alive || !liveBulletIds.has(p.guidedRocketId))) {
+      p.guidedRocketId = null;
+      p.guidedAim = p.turret;
+    }
+  }
 
   if (wss.clients.size) {
     const snap = {
       t: 's',
       p: [...players.values()].map(p => [p.id, +p.x.toFixed(2), +p.y.toFixed(2), +p.hull.toFixed(3), +p.turret.toFixed(3),
         p.hp, p.alive ? 1 : 0, p.kills, p.deaths, p.lastSeq, p.w, t < p.invulUntil ? 1 : 0,
-        p.ammo.map(v => Math.floor(v)), WEAPONS[WLIST[p.w]].moveSpeed, t < p.frozenUntil ? 1 : 0]),
+        p.ammo.map(v => Math.floor(v)), WEAPONS[WLIST[p.w]].moveSpeed, t < p.frozenUntil ? 1 : 0,
+        p.guidedRocketId]),
       b: bullets.map(b => [b.id, +b.x.toFixed(1), +b.y.toFixed(1), +b.vx.toFixed(1), +b.vy.toFixed(1), b.type,
         +b.ox.toFixed(1), +b.oy.toFixed(1)]),
       o: objects.filter(o => o.alive).map(o => [o.id, o.x, o.y, o.type, o.hp, o.maxHp]),

@@ -5,6 +5,7 @@
   const AMMO_CAPACITY = [80, 200, 50, 10, 20, 10, 50, 40, 100];
   const TURRETS = ['cannon', 'minigun', 'shotgun', 'rockets', 'laser', 'railgun', 'cannon', 'ricochet', 'flamethrower'];
   const VISION_RANGE = TILE * 6;
+  const GUIDED_ZOOM = 1.5;
   const INTERP_MS = 100;              // remote players are shown this far in the past
   const HULL_PIVOT = [20.5, 21];      // hull sprite centre (41x42)
   const TURRET_PIVOT = [20, 19.5];    // turret sprite pivot (54x39, barrel points right)
@@ -72,9 +73,10 @@
   const tracks = new Map();
   const keys = {}; const mouse = { x: 0, y: 0, down: false };
   const cam = { x: 0, y: 0 };
+  let cameraZoom = 1;
   let acc = 0;
 
-  const parseP = (a) => ({ id: a[0], x: a[1], y: a[2], hull: a[3], turret: a[4], hp: a[5], alive: a[6], kills: a[7], deaths: a[8], seq: a[9], w: a[10], inv: a[11], ammo: a[12] || [], speed: a[13], frozen: a[14] });
+  const parseP = (a) => ({ id: a[0], x: a[1], y: a[2], hull: a[3], turret: a[4], hp: a[5], alive: a[6], kills: a[7], deaths: a[8], seq: a[9], w: a[10], inv: a[11], ammo: a[12] || [], speed: a[13], frozen: a[14], guidedRocketId: a[15] ?? null });
 
   // ---------- networking ----------
   function connect() {
@@ -142,9 +144,13 @@
     if (!joined || !me || !latest) return;
     const mine = latest.pm.get(myId);
     if (!mine || !mine.alive || mine.frozen) return;
-    const mx = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
-    const my = (keys.KeyS || keys.ArrowDown ? 1 : 0) - (keys.KeyW || keys.ArrowUp ? 1 : 0);
-    const aim = Math.atan2(mouse.y + cam.y - me.y, mouse.x + cam.x - me.x);
+    const guidedRocket = getGuidedRocket(mine);
+    const mx = guidedRocket ? 0 : (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+    const my = guidedRocket ? 0 : (keys.KeyS || keys.ArrowDown ? 1 : 0) - (keys.KeyW || keys.ArrowUp ? 1 : 0);
+    const aimOrigin = guidedRocket || me;
+    const worldMouseX = cam.x + mouse.x / cameraZoom;
+    const worldMouseY = cam.y + mouse.y / cameraZoom;
+    const aim = Math.atan2(worldMouseY - aimOrigin.y, worldMouseX - aimOrigin.x);
     const input = { seq: ++seq, mx, my, aim, fire: mouse.down };
     const moveSpeed = mine.speed;
     prev = { ...me };
@@ -152,6 +158,14 @@
     pending.push({ ...input, moveSpeed });
     if (pending.length > 120) pending.shift();
     if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'in', ...input }));
+  }
+
+  function getGuidedRocket(player) {
+    if (!latest || player.guidedRocketId == null) return null;
+    const bullet = latest.bullets.find(b => b[0] === player.guidedRocketId && b[5] === 'rocket');
+    if (!bullet) return null;
+    const dt = Math.min((performance.now() - latest.t) / 1000, 0.1);
+    return { x: bullet[1] + bullet[3] * dt, y: bullet[2] + bullet[4] * dt };
   }
 
   // ---------- rendering ----------
@@ -202,9 +216,9 @@
     ctx.fillStyle = '#fff'; ctx.fillText(name, x, y - 41);
   }
 
-  function drawTiles(visionCenter) {
-    const x0 = Math.max(0, Math.floor(cam.x / TILE)), x1 = Math.min(MW - 1, Math.floor((cam.x + vw) / TILE));
-    const y0 = Math.max(0, Math.floor(cam.y / TILE)), y1 = Math.min(MH - 1, Math.floor((cam.y + vh) / TILE));
+  function drawTiles(visionCenter, viewW, viewH) {
+    const x0 = Math.max(0, Math.floor(cam.x / TILE)), x1 = Math.min(MW - 1, Math.floor((cam.x + viewW) / TILE));
+    const y0 = Math.max(0, Math.floor(cam.y / TILE)), y1 = Math.min(MH - 1, Math.floor((cam.y + viewH) / TILE));
     const grass = sprite('game/grass.png');
     for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
       const px = tx * TILE, py = ty * TILE, v = map[ty * MW + tx];
@@ -303,11 +317,11 @@
     }
   }
 
-  function drawFog(visionCenter) {
+  function drawFog(visionCenter, viewW, viewH) {
     if (!visionCenter) return;
     ctx.save();
     ctx.beginPath();
-    ctx.rect(cam.x, cam.y, vw, vh);
+    ctx.rect(cam.x, cam.y, viewW, viewH);
     ctx.moveTo(visionCenter.x + VISION_RANGE, visionCenter.y);
     ctx.arc(visionCenter.x, visionCenter.y, VISION_RANGE, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(105, 110, 120, 0.58)';
@@ -323,13 +337,19 @@
 
     const a = Math.min(1, acc / DT);
     const mp = me && prev && joined ? { x: lerp(prev.x, me.x, a), y: lerp(prev.y, me.y, a), hull: lerpAng(prev.hull, me.hull, a), turret: lerpAng(prev.turret, me.turret, a) } : null;
-    const visionCenter = joined && latest ? (mp || latest.pm.get(myId)) : null;
-    const ww = MW * TILE, wh = MH * TILE, tx = mp ? mp.x : ww / 2, ty = mp ? mp.y : wh / 2;
-    cam.x = ww <= vw ? (ww - vw) / 2 : Math.max(0, Math.min(ww - vw, tx - vw / 2));
-    cam.y = wh <= vh ? (wh - vh) / 2 : Math.max(0, Math.min(wh - vh, ty - vh / 2));
+    const mine = joined && latest ? latest.pm.get(myId) : null;
+    const guidedRocket = mine ? getGuidedRocket(mine) : null;
+    const cameraTarget = guidedRocket || mp || mine;
+    const visionCenter = joined && latest ? cameraTarget : null;
+    cameraZoom = guidedRocket ? GUIDED_ZOOM : 1;
+    const viewW = vw / cameraZoom, viewH = vh / cameraZoom;
+    const ww = MW * TILE, wh = MH * TILE, tx = cameraTarget ? cameraTarget.x : ww / 2, ty = cameraTarget ? cameraTarget.y : wh / 2;
+    cam.x = ww <= viewW ? (ww - viewW) / 2 : Math.max(0, Math.min(ww - viewW, tx - viewW / 2));
+    cam.y = wh <= viewH ? (wh - viewH) / 2 : Math.max(0, Math.min(wh - viewH, ty - viewH / 2));
+    ctx.scale(cameraZoom, cameraZoom);
     ctx.translate(-Math.round(cam.x), -Math.round(cam.y));
 
-    drawTiles(visionCenter);
+    drawTiles(visionCenter, viewW, viewH);
     drawObjects(visionCenter);
 
     if (latest) {
@@ -346,11 +366,12 @@
     drawBullets();
     drawEffects();
     drawRewardEffects();
-    drawFog(visionCenter);
+    drawFog(visionCenter, viewW, viewH);
 
     if (joined && latest) {
-      const mine = latest.pm.get(myId);
-      $('msg').textContent = mine && !mine.alive ? 'Destroyed — respawning…' : '';
+      const currentMine = latest.pm.get(myId);
+      $('msg').textContent = currentMine && !currentMine.alive ? 'Destroyed — respawning…'
+        : currentMine && currentMine.guidedRocketId != null ? 'Guiding rocket — movement locked' : '';
     }
   }
 

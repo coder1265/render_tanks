@@ -17,7 +17,7 @@ Open it in two browser tabs to test.
 4. Open the `.onrender.com` URL. WebSockets work on the free tier; it sleeps after ~15 min idle, so the first load can take ~30 s.
 
 ## Controls
-WASD / arrows drive · mouse aims the turret · click fires · 1-9 switch weapon (cannon, minigun, shotgun, rockets, laser, railgun, mines, ricochet, flamethrower). Ricochet shots bounce off walls and bricks up to three times; the flamethrower sprays a short-range spread of flames. Movement speed depends on your weapon (cannon fastest, mines slowest). Ammo does not regenerate and each weapon has its own reserve capacity (minigun 200, mines 50); damaged barrels explode when destroyed, and destroyed crates randomly heal 30 HP, grant 30 ammo, or freeze opponents for 3 seconds.
+WASD / arrows drive · mouse aims the turret · click fires · 1-9 switch weapon (cannon, minigun, shotgun, rockets, laser, railgun, mines, ricochet, flamethrower). Rocket shots are mouse-guided; the camera zooms in and follows the slower rocket, locking tank movement until it hits or expires. Ricochet shots bounce off walls and bricks up to three times; the flamethrower sprays a short-range spread of flames. Movement speed depends on your weapon (cannon fastest, mines slowest). Ammo does not regenerate and each weapon has its own reserve capacity (minigun 200, mines 50); damaged barrels explode when destroyed, and destroyed crates randomly heal 30 HP, grant 30 ammo, or freeze opponents for 3 seconds.
 
 ## How it works
 - `server.js` – authoritative: 30 Hz tick, tile map, bullets, damage, respawns, scores.
