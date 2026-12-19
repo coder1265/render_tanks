@@ -17,7 +17,7 @@ Open it in two browser tabs to test.
 4. Open the `.onrender.com` URL. WebSockets work on the free tier; it sleeps after ~15 min idle, so the first load can take ~30 s.
 
 ## Controls
-WASD / arrows drive · mouse aims the turret · click fires · 1-4 switch weapon (cannon, minigun, shotgun, rockets)
+WASD / arrows drive · mouse aims the turret · click fires · 1-7 switch weapon (cannon, minigun, shotgun, rockets, laser, railgun, mines)
 
 ## How it works
 - `server.js` – authoritative: 30 Hz tick, tile map, bullets, damage, respawns, scores.

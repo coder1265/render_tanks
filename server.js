@@ -24,12 +24,15 @@ for (let y = 1; y < MH - 1; y++) for (let x = 1; x < MW - 1; x++) {
   if (ok) spawnCells.push([x * TILE + TILE / 2, y * TILE + TILE / 2]);
 }
 
-const WLIST = ['cannon', 'minigun', 'shotgun', 'rockets'];
+const WLIST = ['cannon', 'minigun', 'shotgun', 'rockets', 'laser', 'railgun', 'mines'];
 const WEAPONS = {
   cannon:  { cd: 0.55, speed: 560, dmg: 34, n: 1, spread: 0,    life: 1.6, type: 'cannon' },
   minigun: { cd: 0.10, speed: 620, dmg: 7,  n: 1, spread: 0.08, life: 1.2, type: 'minigun' },
   shotgun: { cd: 0.85, speed: 520, dmg: 11, n: 5, spread: 0.40, life: 0.55, type: 'shotgun' },
-  rockets: { cd: 1.00, speed: 380, dmg: 48, n: 1, spread: 0,    life: 2.0, type: 'rocket' },
+  rockets: { cd: 1.00, speed: 380, dmg: 48, n: 1, spread: 0,    life: 5.0, type: 'rocket' },
+  laser:   { cd: 0.20, speed: 800, dmg: 25, n: 1, spread: 0,    life: 1.0, type: 'laser' },
+  railgun: { cd: 1.50, speed: 1000, dmg: 100, n: 1, spread: 0,   life: 2.0, type: 'railgun' },
+  mines:   { cd: 2.00, speed: 0, dmg: 50, n: 1, spread: 0,    life: 10.0, type: 'mine' }
 };
 const MAX_HP = 100, RESPAWN = 3, INVUL = 2, MUZZLE = 34;
 
@@ -95,8 +98,14 @@ function shoot(p, t) {
   for (let i = 0; i < w.n; i++) {
     const off = w.n > 1 ? (i / (w.n - 1) - 0.5) * w.spread : (Math.random() - 0.5) * w.spread;
     const a = p.turret + off;
-    bullets.push({ id: bid++, x: p.x + Math.cos(p.turret) * MUZZLE, y: p.y + Math.sin(p.turret) * MUZZLE,
-      vx: Math.cos(a) * w.speed, vy: Math.sin(a) * w.speed, speed: w.speed, owner: p.id, dmg: w.dmg, life: w.life, type: w.type });
+    const isMine = w.type === 'mine';
+    bullets.push({
+      id: bid++, x: isMine ? p.x : p.x + Math.cos(p.turret) * MUZZLE,
+      y: isMine ? p.y : p.y + Math.sin(p.turret) * MUZZLE,
+      vx: Math.cos(a) * w.speed, vy: Math.sin(a) * w.speed, speed: w.speed,
+      owner: p.id, dmg: w.dmg, life: w.life, type: w.type,
+      armAt: isMine ? t + 0.75 : 0
+    });
   }
 }
 
@@ -120,6 +129,25 @@ function tick() {
   }
 
   for (const b of bullets) {
+    if (b.type === 'mine') {
+      if (b.armAt <= t) {
+        for (const p of players.values()) {
+          if (!p.alive || p.id === b.owner || t < p.invulUntil) continue;
+          if (Math.hypot(p.x - b.x, p.y - b.y) < TANK_R + 10) {
+            p.hp -= b.dmg; b.life = 0;
+            events.push({ k: 'boom', x: b.x, y: b.y });
+            if (p.hp <= 0) {
+              p.alive = false; p.fire = false; p.deaths++; p.respawnAt = t + RESPAWN;
+              const killer = players.get(b.owner); if (killer) killer.kills++;
+            }
+            break;
+          }
+        }
+      }
+      b.life -= DT;
+      continue;
+    }
+
     const steps = Math.ceil((b.speed * DT) / 10);
     for (let s = 0; s < steps && b.life > 0; s++) {
       b.x += (b.vx * DT) / steps; b.y += (b.vy * DT) / steps;

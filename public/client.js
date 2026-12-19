@@ -1,7 +1,8 @@
 (() => {
   const S = TankSim;
   const { TILE, MW, MH, DT, angDiff } = S;
-  const WEAPONS = ['cannon', 'minigun', 'shotgun', 'rockets'];
+  const WEAPONS = ['cannon', 'minigun', 'shotgun', 'rockets', 'laser', 'railgun', 'mines'];
+  const TURRETS = ['cannon', 'minigun', 'shotgun', 'rockets', 'laser', 'railgun', 'cannon'];
   const INTERP_MS = 100;              // remote players are shown this far in the past
   const HULL_PIVOT = [20.5, 21];      // hull sprite centre (41x42)
   const TURRET_PIVOT = [20, 19.5];    // turret sprite pivot (54x39, barrel points right)
@@ -124,7 +125,7 @@
     keys[e.code] = true;
     if (e.code.startsWith('Arrow')) e.preventDefault();
     const n = parseInt(e.key, 10);
-    if (joined && n >= 1 && n <= 4) ws.send(JSON.stringify({ t: 'weapon', w: WEAPONS[n - 1] }));
+    if (joined && n >= 1 && n <= WEAPONS.length) ws.send(JSON.stringify({ t: 'weapon', w: WEAPONS[n - 1] }));
   });
   addEventListener('keyup', (e) => { keys[e.code] = false; });
   addEventListener('blur', () => { for (const k in keys) keys[k] = false; mouse.down = false; });
@@ -181,7 +182,7 @@
     ctx.fillStyle = 'rgba(0,0,0,.25)';
     ctx.beginPath(); ctx.ellipse(x + 3, y + 5, 22, 20, 0, 0, Math.PI * 2); ctx.fill();
     drawSprite('game/player/body_' + (Math.floor(tr.d / 5) & 1) + '.png', x, y, hull + Math.PI / 2, HULL_PIVOT[0], HULL_PIVOT[1], hue);
-    drawSprite('game/player/' + WEAPONS[info.w] + '.png', x, y, turret, TURRET_PIVOT[0], TURRET_PIVOT[1], hue);
+    drawSprite('game/player/' + TURRETS[info.w] + '.png', x, y, turret, TURRET_PIVOT[0], TURRET_PIVOT[1], hue);
     ctx.restore();
 
     ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(x - 20, y - 36, 40, 5);
@@ -218,7 +219,10 @@
     for (const [, x, y, vx, vy, type] of latest.bullets) {
       const bx = x + vx * dt, by = y + vy * dt;
       if (type === 'rocket') drawSprite('game/projectiles/rocket_' + (Math.floor(performance.now() / 60) % 3) + '.png', bx, by, Math.atan2(vy, vx));
-      else drawSprite('game/projectiles/' + type + '.png', bx, by, 0, undefined, undefined, 0, 1.8);
+      else if (type === 'railgun') drawSprite('game/projectiles/railgun_' + (Math.floor(performance.now() / 80) % 2) + '.png', bx, by, Math.atan2(vy, vx));
+      else if (type === 'mine') drawSprite('game/projectiles/mine.png', bx, by, 0);
+      else if (type === 'laser') drawSprite('game/projectiles/laser.png', bx, by, Math.atan2(vy, vx), undefined, undefined, 0, 1.8);
+      else drawSprite('game/projectiles/' + type + '.png', bx, by, Math.atan2(vy, vx), undefined, undefined, 0, 1.8);
     }
   }
 
